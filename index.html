@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CreamyFit - 個人雲端衣櫃 (Local)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #fdfbf7; }
+        .cream-shadow { box-shadow: 0 4px 20px rgba(236, 228, 217, 0.6); }
+        .glass { background: rgba(255, 255, 255, 0.8); backdrop-filter: blur(10px); }
+        [v-cloak] { display: none; }
+        .loader { border: 3px solid #f3f3f3; border-top: 3px solid #d4c4b7; border-radius: 50%; width: 20px; height: 20px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+<div id="app" v-cloak class="max-w-md mx-auto min-h-screen relative pb-20">
+    
+    <div v-if="!apiKey" class="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+            <h3 class="text-lg font-bold text-gray-800 mb-2">🔑 設定 Gemini API</h3>
+            <p class="text-sm text-gray-500 mb-4">為了啟用 AI 辨識與穿搭建議，請輸入您的 Key。Key 僅會儲存在您的瀏覽器中。</p>
+            <input type="password" v-model="inputKey" placeholder="貼上您的 API Key" class="w-full border border-gray-300 rounded-lg p-3 mb-4 focus:outline-none focus:ring-2 focus:ring-[#d4c4b7]">
+            <button @click="saveKey" class="w-full bg-[#d4c4b7] text-white py-3 rounded-lg font-medium hover:bg-[#c2b2a3] transition">開始使用</button>
+            <p class="text-xs text-center mt-3 text-gray-400"><a href="https://aistudio.google.com/app/apikey" target="_blank" class="underline">還沒有 Key？點此申請</a></p>
+        </div>
+    </div>
+
+    <header class="sticky top-0 z-40 glass px-6 py-4 flex justify-between items-center border-b border-gray-100">
+        <div>
+            <h1 class="text-xl font-bold text-gray-800 tracking-wide">CreamyFit</h1>
+            <p class="text-xs text-gray-500">Local Storage 版</p>
+        </div>
+        <div class="flex gap-3">
+             <button @click="clearData" class="text-xs text-red-400 border border-red-200 px-2 py-1 rounded">清除資料</button>
+             <div class="w-8 h-8 rounded-full bg-[#eeeadd] flex items-center justify-center text-gray-600">
+                <i class="fas fa-user"></i>
+            </div>
+        </div>
+    </header>
+
+    <main class="p-6 space-y-6">
+        
+        <div class="bg-gradient-to-br from-[#8ec5fc] to-[#e0c3fc] rounded-2xl p-6 text-white shadow-lg relative overflow-hidden">
+            <div class="relative z-10 flex justify-between items-end">
+                <div>
+                    <div class="flex items-center gap-1 opacity-90 text-sm mb-1">
+                        <i class="fas fa-location-dot"></i> {{ locationName }}
+                    </div>
+                    <div class="text-4xl font-bold">{{ temperature }}°C</div>
+                    <div class="text-sm opacity-90">{{ weatherDesc }}</div>
+                </div>
+                <i class="fas fa-cloud-sun text-5xl opacity-80"></i>
+            </div>
+        </div>
+
+        <section>
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="text-lg font-bold text-gray-800">✨ 今日 AI 穿搭</h2>
+                <button @click="generateOutfit" :disabled="loading || wardrobe.length === 0" class="text-xs bg-[#d4c4b7] text-white px-3 py-1.5 rounded-full hover:bg-[#c2b2a3] disabled:opacity-50">
+                    <i v-if="loading" class="fas fa-spinner fa-spin mr-1"></i>
+                    {{ loading ? '思考中...' : '生成建議' }}
+                </button>
+            </div>
+            
+            <div class="bg-white rounded-2xl p-5 cream-shadow min-h-[120px]">
+                <div v-if="wardrobe.length === 0" class="text-center text-gray-400 py-8">
+                    <i class="fas fa-tshirt text-3xl mb-2 block"></i>
+                    <p class="text-sm">衣櫃是空的，先上傳幾件衣服吧！</p>
+                </div>
+                <div v-else-if="suggestion" class="prose prose-sm text-gray-600 leading-relaxed" v-html="parsedSuggestion"></div>
+                <div v-else class="text-center text-gray-400 py-8">
+                    <p class="text-sm">點擊按鈕，讓 AI 根據天氣幫你搭配</p>
+                </div>
+            </div>
+        </section>
+
+        <section>
+            <div class="flex justify-between items-center mb-3">
+                <h2 class="text-lg font-bold text-gray-800">🧥 我的衣櫃</h2>
+                <span class="text-xs text-gray-500">{{ wardrobe.length }} 件單品</span>
+            </div>
+            
+            <div class="flex gap-2 overflow-x-auto pb-2 no-scrollbar mb-2">
+                <button v-for="cat in categories" :key="cat" 
+                    @click="currentCategory = cat"
+                    :class="['whitespace-nowrap px-4 py-1.5 rounded-full text-xs font-medium transition', 
+                    currentCategory === cat ? 'bg-gray-800 text-white' : 'bg-white text-gray-500 border border-gray-100']">
+                    {{ cat }}
+                </button>
+            </div>
+
+            <div v-if="filteredWardrobe.length > 0" class="grid grid-cols-2 gap-4">
+                <div v-for="item in filteredWardrobe" :key="item.id" class="group relative bg-white rounded-xl p-2 cream-shadow aspect-[3/4] flex flex-col">
+                    <div class="flex-1 w-full rounded-lg bg-gray-50 overflow-hidden relative mb-2">
+                        <img :src="item.image" class="w-full h-full object-cover">
+                        <button @click="deleteItem(item.id)" class="absolute top-1 right-1 bg-white/80 p-1.5 rounded-full text-red-400 opacity-0 group-hover:opacity-100 transition shadow-sm">
+                            <i class="fas fa-trash-alt text-xs"></i>
+                        </button>
+                    </div>
+                    <div class="px-1">
+                        <h4 class="font-bold text-sm text-gray-800 truncate">{{ item.name }}</h4>
+                        <div class="flex justify-between items-center mt-1">
+                            <span class="text-[10px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">{{ item.category }}</span>
+                            <span class="text-[10px] text-gray-400">{{ item.warmth }}</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div v-else class="text-center py-10 text-gray-400">
+                <p class="text-sm">這個分類還沒有衣服喔</p>
+            </div>
+        </section>
+    </main>
+
+    <div class="fixed bottom-6 left-0 right-0 flex justify-center z-30">
+        <label class="cursor-pointer bg-gray-800 text-white px-6 py-3 rounded-full shadow-xl flex items-center gap-2 hover:scale-105 transition transform">
+            <i class="fas fa-camera"></i>
+            <span class="font-medium text-sm">新增衣物</span>
+            <input type="file" accept="image/*" class="hidden" @change="handleFileUpload">
+        </label>
+    </div>
+
+    <div v-if="isAnalyzing" class="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-6">
+        <div class="bg-white rounded-2xl w-full max-w-sm overflow-hidden shadow-2xl">
+            <div class="h-48 bg-gray-100 relative">
+                <img :src="previewImage" class="w-full h-full object-contain bg-gray-800">
+                <div v-if="isProcessing" class="absolute inset-0 flex flex-col items-center justify-center bg-black/40 text-white">
+                    <div class="loader mb-2"></div>
+                    <p class="text-xs font-bold tracking-widest">AI 辨識中...</p>
+                </div>
+            </div>
+            
+            <div class="p-6">
+                <div v-if="analysisResult">
+                    <div class="mb-4">
+                        <label class="block text-xs font-bold text-gray-500 mb-1">名稱</label>
+                        <input v-model="analysisResult.name" class="w-full border-b border-gray-200 py-1 text-gray-800 font-medium focus:outline-none focus:border-[#d4c4b7]">
+                    </div>
+                    <div class="grid grid-cols-2 gap-4 mb-6">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">分類</label>
+                            <select v-model="analysisResult.category" class="w-full bg-gray-50 border border-gray-200 rounded p-1 text-sm">
+                                <option>帽子</option><option>上身</option><option>外套</option><option>下身</option><option>鞋子</option><option>配件</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">保暖度</label>
+                            <select v-model="analysisResult.warmth" class="w-full bg-gray-50 border border-gray-200 rounded p-1 text-sm">
+                                <option>涼爽</option><option>一般</option><option>保暖</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="flex gap-3">
+                        <button @click="isAnalyzing = false" class="flex-1 py-2.5 rounded-lg border border-gray-200 text-gray-500 text-sm font-medium">取消</button>
+                        <button @click="confirmUpload" class="flex-1 py-2.5 rounded-lg bg-gray-800 text-white text-sm font-medium shadow-lg hover:bg-gray-900">確認收藏</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script>
+    const { createApp } = Vue;
+
+    createApp({
+        data() {
+            return {
+                apiKey: localStorage.getItem('gemini_api_key') || '',
+                inputKey: '',
+                locationName: '定位中...',
+                temperature: '--',
+                weatherDesc: '載入中...',
+                wardrobe: [],
+                loading: false,
+                suggestion: '',
+                categories: ['全部', '帽子', '上身', '外套', '下身', '鞋子'],
+                currentCategory: '全部',
+                
+                // 上傳相關
+                isAnalyzing: false,
+                isProcessing: false,
+                previewImage: null, // Base64
+                analysisResult: null
+            }
+        },
+        computed: {
+            filteredWardrobe() {
+                if (this.currentCategory === '全部') return this.wardrobe;
+                return this.wardrobe.filter(item => item.category === this.currentCategory);
+            },
+            parsedSuggestion() {
+                return this.suggestion ? marked.parse(this.suggestion) : '';
+            }
+        },
+        mounted() {
+            this.loadWardrobe();
+            this.getWeather();
+        },
+        methods: {
+            // 1. 初始化與資料存取 (Local Storage)
+            saveKey() {
+                if(this.inputKey.trim()) {
+                    this.apiKey = this.inputKey.trim();
+                    localStorage.setItem('gemini_api_key', this.apiKey);
+                }
+            },
+            loadWardrobe() {
+                const saved = localStorage.getItem('creamyfit_wardrobe');
+                if (saved) {
+                    this.wardrobe = JSON.parse(saved);
+                }
+            },
+            saveToLocal() {
+                localStorage.setItem('creamyfit_wardrobe', JSON.stringify(this.wardrobe));
+            },
+            clearData() {
+                if(confirm('確定要清除所有衣服資料嗎？(無法復原)')) {
+                    this.wardrobe = [];
+                    this.saveToLocal();
+                    this.suggestion = '';
+                }
+            },
+
+            // 2. 天氣功能 (瀏覽器 API)
+            getWeather() {
+                if ("geolocation" in navigator) {
+                    navigator.geolocation.getCurrentPosition(async (position) => {
+                        this.temperature = 24;
+                        this.locationName = "台北市";
+                        this.weatherDesc = "多雲時晴";
+                        
+                        try {
+                            const lat = position.coords.latitude;
+                            const lon = position.coords.longitude;
+                            const res = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true`);
+                            const data = await res.json();
+                            this.temperature = Math.round(data.current_weather.temperature);
+                            this.locationName = "目前位置";
+                            this.weatherDesc = data.current_weather.weathercode > 3 ? '有雨' : '晴朗/多雲';
+                        } catch(e) { console.log('Weather fetch failed, using default'); }
+                    });
+                } else {
+                    this.locationName = "未知位置";
+                }
+            },
+
+            // 3. 上傳與 AI 辨識
+            async handleFileUpload(event) {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                // 轉 Base64 顯示與儲存
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    this.previewImage = e.target.result;
+                    this.isAnalyzing = true;
+                    this.analyzeImageWithGemini(e.target.result);
+                };
+                reader.readAsDataURL(file);
+            },
+
+            async analyzeImageWithGemini(base64Image) {
+                if (!this.apiKey) {
+                    alert('請先設定 API Key');
+                    this.isAnalyzing = false;
+                    return;
+                }
+                this.isProcessing = true;
+                
+                // 去除 Base64 前綴
+                const base64Data = base64Image.split(',')[1];
+
+                const prompt = `你是一個專業的時尚分析師。請分析這張圖片中的衣服，並回傳一個 JSON 格式，不要有Markdown標記。
+                格式如下：
+                {
+                    "name": "簡短的衣服名稱 (例如：米色針織毛衣)",
+                    "category": "分類 (只能選：帽子, 上身, 外套, 下身, 鞋子, 配件)",
+                    "warmth": "保暖度 (只能選：涼爽, 一般, 保暖)",
+                    "color": "主要顏色"
+                }`;
+
+                try {
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${this.apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{
+                                parts: [
+                                    { text: prompt },
+                                    { inline_data: { mime_type: "image/jpeg", data: base64Data } }
+                                ]
+                            }]
+                        })
+                    });
+
+                    const data = await response.json();
+                    const text = data.candidates[0].content.parts[0].text;
+                    const jsonStr = text.replace(/```json|```/g, '').trim();
+                    this.analysisResult = JSON.parse(jsonStr);
+
+                } catch (error) {
+                    console.error(error);
+                    alert('AI 辨識失敗，請手動輸入');
+                    this.analysisResult = { name: '', category: '上身', warmth: '一般' };
+                } finally {
+                    this.isProcessing = false;
+                }
+            },
+
+            confirmUpload() {
+                if (!this.analysisResult) return;
+                
+                const newItem = {
+                    id: Date.now(), 
+                    image: this.previewImage, 
+                    ...this.analysisResult
+                };
+
+                this.wardrobe.unshift(newItem); 
+                this.saveToLocal(); 
+                
+                this.isAnalyzing = false;
+                this.previewImage = null;
+                this.analysisResult = null;
+            },
+
+            deleteItem(id) {
+                if(confirm('確定要刪除這件衣服嗎？')) {
+                    this.wardrobe = this.wardrobe.filter(item => item.id !== id);
+                    this.saveToLocal();
+                }
+            },
+
+            async generateOutfit() {
+                if (!this.apiKey) return alert('請先設定 API Key');
+                this.loading = true;
+
+                const wardrobeText = this.wardrobe.map(i => `- ${i.name} (${i.category}, ${i.warmth})`).join('\n');
+                const prompt = `
+                現在天氣狀況：${this.temperature}度，${this.weatherDesc}。
+                
+                我的衣櫃有這些衣服：
+                ${wardrobeText}
+                
+                請根據天氣，從我的衣櫃中挑選適合的單品組合成一套穿搭。
+                請用繁體中文回答，語氣要像朋友一樣親切。
+                `;
+
+                try {
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${this.apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: prompt }] }]
+                        })
+                    });
+                    const data = await response.json();
+                    this.suggestion = data.candidates[0].content.parts[0].text;
+                } catch (e) {
+                    this.suggestion = "AI 暫時無法連線，請稍後再試。";
+                } finally {
+                    this.loading = false;
+                }
+            }
+        }
+    }).mount('#app');
+</script>
+</body>
+</html>
